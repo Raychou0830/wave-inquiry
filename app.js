@@ -90,6 +90,8 @@ watchPixelRatio();
   const canvas = el('dop-canvas');
   const panel = el('doppler');
   const modes = [[0,0],[80,0],[0,-80],[40,0],[-40,0],[0,-40],[0,40],[60,-40]];
+  const playbackTimeScale = 0.25;
+  const frameStep = 0.01;
   let time = 0, playing = false, lastFrame, frameRequest;
   const controls = ['c','f','s','o'].map(key => el('dop-'+key));
   const get = control => control.value === '' ? Number(control.defaultValue) :
@@ -101,11 +103,24 @@ watchPixelRatio();
       end:Math.min(1.1, 110/Math.max(100,side*(source-observer)))};
   }
   const current = () => model(...controls.map(get), Number(el('dop-side').value));
-  function bracket(ctx, a, b, y, label) {
+  function drawLabel(ctx, label, x, y) {
+    ctx.save();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.textAlign = 'center';
+    ctx.strokeText(label, x, y);
+    ctx.fillText(label, x, y);
+    ctx.restore();
+  }
+  function bracket(ctx, a, b, y, label, fontSize) {
+    ctx.save();
     ctx.strokeStyle='#a93f20'; ctx.fillStyle='#a93f20';
+    ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(a,y-4); ctx.lineTo(a,y+4); ctx.moveTo(a,y);
     ctx.lineTo(b,y); ctx.moveTo(b,y-4); ctx.lineTo(b,y+4); ctx.stroke();
-    ctx.textAlign='center'; ctx.fillText(label,(a+b)/2,y+18);
+    drawLabel(ctx, label, (a+b)/2, y+fontSize+4);
+    ctx.restore();
   }
   function draw(p) {
     const {width,height} = canvas.getBoundingClientRect();
@@ -119,7 +134,8 @@ watchPixelRatio();
     ctx.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
     ctx.clearRect(0,0,width,height);
     const extent=380, px=width/(2*extent), x=m=>width/2+m*px, y=height*.5;
-    ctx.font='14px system-ui, sans-serif';
+    const fontSize = Math.round(Math.max(19, Math.min(24, width * .021)));
+    ctx.font = `700 ${fontSize}px system-ui, sans-serif`;
     ctx.lineWidth=1;
     ctx.setLineDash([4,5]); ctx.strokeStyle='#aebeb7';
     ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(width,y); ctx.stroke(); ctx.setLineDash([]);
@@ -144,15 +160,16 @@ watchPixelRatio();
       const a=x(crossings[outer-1]), b=x(crossings[outer]);
       ctx.fillStyle='#a93f20';
       for(const point of [a,b]) { ctx.beginPath(); ctx.arc(point,y,3,0,2*Math.PI);ctx.fill(); }
-      bracket(ctx,a,b,y+22,'λ′');
+      bracket(ctx,a,b,y+22,'λ′',fontSize);
     }
-    for (const [pos,color,label,offset] of [[source,'#125d65','波源',-21],[observer,'#a93f20','聽者',-40]]) {
-      ctx.fillStyle=color; ctx.textAlign='center';
-      ctx.beginPath(); ctx.arc(x(pos),y,5,0,2*Math.PI);ctx.fill();
-      ctx.fillText(label,Math.max(21,Math.min(width-21,x(pos))),y+offset);
+    for (const [pos,color,label,offset] of [[source,'#125d65','波源',-18],[observer,'#a93f20','聽者',-fontSize-23]]) {
+      ctx.fillStyle=color;
+      ctx.beginPath(); ctx.arc(x(pos),y,6,0,2*Math.PI);ctx.fill();
+      const margin = fontSize+4;
+      drawLabel(ctx,label,Math.max(margin,Math.min(width-margin,x(pos))),y+offset);
     }
     const refWidth=p.v/p.f*px;
-    bracket(ctx,width/2-refWidth/2,width/2+refWidth/2,height-29,'λ₀');
+    bracket(ctx,width/2-refWidth/2,width/2+refWidth/2,height-fontSize-12,'λ₀',fontSize);
   }
   function render(p=current()) {
     el('dop-clock').textContent=time.toFixed(3)+' s';
@@ -176,7 +193,10 @@ watchPixelRatio();
   }
   function frame(now){
     if(!playing) return;
-    if(lastFrame!==undefined) advance(Math.min(.05,(now-lastFrame)/1000)*Number(el('dop-rate').value));
+    if(lastFrame!==undefined) {
+      const elapsed = Math.min(.05,(now-lastFrame)/1000);
+      advance(elapsed * playbackTimeScale * Number(el('dop-rate').value));
+    }
     if(playing){lastFrame=now;frameRequest=requestAnimationFrame(frame);}
   }
   function reset(){setPlaying(false);time=0;render();}
@@ -186,7 +206,7 @@ watchPixelRatio();
     setPlaying(true);
   };
   el('dop-reset').onclick=reset;
-  el('dop-step').onclick=()=>{setPlaying(false);advance(.025);};
+  el('dop-step').onclick=()=>{setPlaying(false);advance(frameStep);};
   el('dop-case').onchange=()=>{
     const [source,observer]=modes[Number(el('dop-case').value)];
     el('dop-side').value='1';
