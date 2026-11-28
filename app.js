@@ -83,3 +83,140 @@ window.addEventListener('resize',()=>draw());
 document.addEventListener('fullscreenchange',()=>draw());
 function watchPixelRatio(){const query=matchMedia(`(resolution: ${window.devicePixelRatio||1}dppx)`);query.addEventListener('change',()=>{draw();watchPixelRatio();},{once:true});}
 watchPixelRatio();
+
+(() => {
+  'use strict';
+  const el = id => document.getElementById(id);
+  const canvas = el('dop-canvas');
+  const panel = el('doppler');
+  const modes = [[0,0],[80,0],[0,-80],[40,0],[-40,0],[0,-40],[0,40],[60,-40]];
+  let time = 0, playing = false, lastFrame, frameRequest;
+  const controls = ['c','f','s','o'].map(key => el('dop-'+key));
+  const get = control => control.value === '' ? Number(control.defaultValue) :
+    Math.max(Number(control.min), Math.min(Number(control.max), Number(control.value)));
+  function model(v, f, source, observer, side) {
+    const spacing = (v-side*source)/f;
+    const relative = v-side*observer;
+    return {v,f,source,observer,side,spacing,relative,frequency:relative/spacing,
+      end:Math.min(1.1, 110/Math.max(100,side*(source-observer)))};
+  }
+  const current = () => model(...controls.map(get), Number(el('dop-side').value));
+  function bracket(ctx, a, b, y, label) {
+    ctx.strokeStyle='#a93f20'; ctx.fillStyle='#a93f20';
+    ctx.beginPath(); ctx.moveTo(a,y-4); ctx.lineTo(a,y+4); ctx.moveTo(a,y);
+    ctx.lineTo(b,y); ctx.moveTo(b,y-4); ctx.lineTo(b,y+4); ctx.stroke();
+    ctx.textAlign='center'; ctx.fillText(label,(a+b)/2,y+18);
+  }
+  function draw(p) {
+    const {width,height} = canvas.getBoundingClientRect();
+    if (!width || !height) return;
+    const density=Math.min(3,window.devicePixelRatio||1);
+    const pixels=[Math.round(width*density),Math.round(height*density)];
+    if (canvas.width!==pixels[0] || canvas.height!==pixels[1]) {
+      canvas.width=pixels[0]; canvas.height=pixels[1];
+    }
+    const ctx=canvas.getContext('2d');
+    ctx.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
+    ctx.clearRect(0,0,width,height);
+    const extent=380, px=width/(2*extent), x=m=>width/2+m*px, y=height*.5;
+    ctx.font='14px system-ui, sans-serif';
+    ctx.lineWidth=1;
+    ctx.setLineDash([4,5]); ctx.strokeStyle='#aebeb7';
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(width,y); ctx.stroke(); ctx.setLineDash([]);
+    const source=p.source*time, observer=p.side*140+p.observer*time;
+    // Every ring expands about its fixed point of emission, including emissions before t=0.
+    const crossings=[];
+    const history=(extent+Math.abs(source)+30)/(p.v-Math.abs(p.source));
+    const latest=Math.floor(time*p.f);
+    for(let i=latest;i>=latest-Math.ceil(history*p.f)-2;i--){
+      const emission=i/p.f, center=p.source*emission, radius=p.v*(time-emission);
+      if(radius<0) continue;
+      const near=center+p.side*radius;
+      if(p.side*(near-source)>0) crossings.push(near);
+      if(radius<.01 || radius>Math.hypot(Math.abs(center)+extent,height/(2*px))) continue;
+      ctx.strokeStyle='#377c71'; ctx.globalAlpha=.74;
+      ctx.beginPath(); ctx.arc(x(center),y,radius*px,0,2*Math.PI); ctx.stroke();
+    }
+    ctx.globalAlpha=1;
+    crossings.sort((a,b)=>p.side*(a-b));
+    const outer=Math.max(1,crossings.findIndex(value=>p.side*(value-observer)>=0));
+    if(outer<crossings.length){
+      const a=x(crossings[outer-1]), b=x(crossings[outer]);
+      ctx.fillStyle='#a93f20';
+      for(const point of [a,b]) { ctx.beginPath(); ctx.arc(point,y,3,0,2*Math.PI);ctx.fill(); }
+      bracket(ctx,a,b,y+22,'λ′');
+    }
+    for (const [pos,color,label,offset] of [[source,'#125d65','波源',-21],[observer,'#a93f20','聽者',-40]]) {
+      ctx.fillStyle=color; ctx.textAlign='center';
+      ctx.beginPath(); ctx.arc(x(pos),y,5,0,2*Math.PI);ctx.fill();
+      ctx.fillText(label,Math.max(21,Math.min(width-21,x(pos))),y+offset);
+    }
+    const refWidth=p.v/p.f*px;
+    bracket(ctx,width/2-refWidth/2,width/2+refWidth/2,height-29,'λ₀');
+  }
+  function render(p=current()) {
+    el('dop-clock').textContent=time.toFixed(3)+' s';
+    const readings={original:p.v/p.f,spacing:p.spacing,frequency:p.frequency,air:p.v,relative:p.relative};
+    const units={original:'m',spacing:'m',frequency:'Hz',air:'m/s',relative:'m/s'};
+    Object.entries(readings).forEach(([key,value])=>{
+      el('dop-'+key).textContent=value.toFixed(key==='air'||key==='relative'?0:2)+' '+units[key];
+    });
+    draw(p);
+  }
+  function setPlaying(value){
+    playing=value; lastFrame=undefined;
+    el('dop-play').textContent=value?'暫停':'播放';
+    cancelAnimationFrame(frameRequest);
+    if(value) frameRequest=requestAnimationFrame(frame);
+  }
+  function advance(delta,p=current()){
+    time=Math.min(time+delta,p.end);
+    if(time>=p.end) setPlaying(false);
+    render(p);
+  }
+  function frame(now){
+    if(!playing) return;
+    if(lastFrame!==undefined) advance(Math.min(.05,(now-lastFrame)/1000)*Number(el('dop-rate').value));
+    if(playing){lastFrame=now;frameRequest=requestAnimationFrame(frame);}
+  }
+  function reset(){setPlaying(false);time=0;render();}
+  el('dop-play').onclick=()=>{
+    if(playing){setPlaying(false);return;}
+    if(time>=current().end)time=0;
+    setPlaying(true);
+  };
+  el('dop-reset').onclick=reset;
+  el('dop-step').onclick=()=>{setPlaying(false);advance(.025);};
+  el('dop-case').onchange=()=>{
+    const [source,observer]=modes[Number(el('dop-case').value)];
+    el('dop-side').value='1';
+    el('dop-s').value=source;
+    el('dop-o').value=observer;
+    reset();
+  };
+  controls.forEach(control=>{
+    control.oninput=reset;
+    control.onchange=()=>{control.value=Math.round(get(control));reset();};
+  });
+  el('dop-side').onchange=reset;
+  const button=el('dop-tab');
+  const oldLab=el('legacy-lab');
+  function route(){
+    const active=location.hash==='#doppler';
+    if(active) {
+      const oldPlay=el('play');
+      if(oldPlay.querySelector('span').textContent==='暫停')oldPlay.click();
+    }
+    oldLab.hidden=active;
+    panel.hidden=!active;
+    button.setAttribute('aria-pressed',String(active));
+    document.querySelectorAll('nav [data-lab]').forEach(tab=>{
+      tab.setAttribute('aria-pressed',String(!active && tab.dataset.lab===(location.hash==='#echo'?'echo':'observe')));
+    });
+    reset();
+  }
+  button.onclick=()=>{location.hash='doppler';};
+  addEventListener('hashchange',route);
+  new ResizeObserver(()=>{if(!panel.hidden)render();}).observe(canvas);
+  route();
+})();
